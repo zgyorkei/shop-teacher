@@ -22,8 +22,7 @@ var gemini_exports = {};
 __export(gemini_exports, {
   DEFAULT_MODELS: () => DEFAULT_MODELS,
   GeminiError: () => GeminiError,
-  KEY_ACCOUNT: () => KEY_ACCOUNT,
-  KEY_SERVICE: () => KEY_SERVICE,
+  KEY_NOT_SET: () => KEY_NOT_SET,
   adoptGeminiKey: () => adoptGeminiKey,
   askGemini: () => askGemini,
   clearGeminiKey: () => clearGeminiKey,
@@ -31,84 +30,43 @@ __export(gemini_exports, {
   getGeminiKey: () => getGeminiKey,
   isGeminiKey: () => isGeminiKey,
   setGeminiKey: () => setGeminiKey,
-  storedGeminiKey: () => storedGeminiKey,
-  useKeyBackend: () => useKeyBackend
+  storedGeminiKey: () => storedGeminiKey
 });
 module.exports = __toCommonJS(gemini_exports);
 
-// node_modules/tsup/assets/cjs_shims.js
-var getImportMetaUrl = () => typeof document === "undefined" ? new URL(`file:${__filename}`).href : document.currentScript && document.currentScript.tagName.toUpperCase() === "SCRIPT" ? document.currentScript.src : new URL("main.js", document.baseURI).href;
-var importMetaUrl = /* @__PURE__ */ getImportMetaUrl();
-
 // src/gemini/keyStore.ts
-var import_node_module = require("module");
-var KEY_SERVICE = "shop-teacher";
-var KEY_ACCOUNT = "gemini-api-key";
-var backend;
-var nodeRequire = () => typeof require === "function" ? require : (0, import_node_module.createRequire)(importMetaUrl);
-function credentialStore() {
-  try {
-    const { Entry } = nodeRequire()("@napi-rs/keyring");
-    const entry = () => new Entry(KEY_SERVICE, KEY_ACCOUNT);
-    return {
-      get: () => {
-        try {
-          return entry().getPassword() || null;
-        } catch {
-          return null;
-        }
-      },
-      set: (value) => entry().setPassword(value),
-      clear: () => {
-        try {
-          entry().deletePassword();
-        } catch {
-        }
-      }
-    };
-  } catch {
-    return null;
-  }
-}
-var store = () => backend === void 0 ? backend = credentialStore() : backend;
-function useKeyBackend(replacement) {
-  backend = replacement;
-}
+var KEY_NOT_SET = "not set: set GEMINI_API_KEY";
 var isGeminiKey = (value) => typeof value === "string" && /^[\w-]{20,200}$/.test(value.trim());
 var fromEnv = () => {
   const value = process.env.GEMINI_API_KEY?.trim();
   return value && isGeminiKey(value) ? value : null;
 };
-var storedGeminiKey = () => {
-  const value = store()?.get()?.trim();
-  return value && isGeminiKey(value) ? value : null;
-};
 function getGeminiKey(options = {}) {
-  return (options.env !== false ? fromEnv() : null) ?? storedGeminiKey();
+  return options.env !== false ? fromEnv() : null;
 }
+var storedGeminiKey = () => null;
 function geminiKeyStatus() {
-  const source = fromEnv() ? "env" : storedGeminiKey() ? "store" : null;
-  return { hasKey: source !== null, source, storeAvailable: store() !== null };
+  const hasKey = fromEnv() !== null;
+  return {
+    hasKey,
+    source: hasKey ? "env" : null,
+    storeAvailable: false,
+    message: hasKey ? "set by GEMINI_API_KEY" : KEY_NOT_SET
+  };
 }
-function setGeminiKey(key) {
-  const value = String(key ?? "").trim();
-  if (!isGeminiKey(value)) throw new Error("That does not look like a Gemini API key");
-  const target = store();
-  if (!target) throw new Error("Secure storage is not available on this computer; set GEMINI_API_KEY instead");
-  target.set(value);
+function setGeminiKey(_key) {
+  return {
+    stored: false,
+    message: "Nothing was saved: shop-teacher reads the key from the GEMINI_API_KEY environment variable only. Set that variable instead."
+  };
 }
 function clearGeminiKey() {
-  store()?.clear();
+  return {
+    stored: false,
+    message: "Nothing was removed: there is no saved key. To stop using one, remove the GEMINI_API_KEY environment variable."
+  };
 }
-function adoptGeminiKey(key) {
-  if (!key || !isGeminiKey(key) || storedGeminiKey()) return false;
-  try {
-    setGeminiKey(key);
-    return storedGeminiKey() === key.trim();
-  } catch {
-    return false;
-  }
-}
+var adoptGeminiKey = (_key) => false;
 
 // src/gemini/client.ts
 var DEFAULT_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
@@ -137,7 +95,7 @@ function retryAfterSeconds(error) {
 }
 async function askGemini(prompt, options = {}) {
   const apiKey = options.apiKey ?? getGeminiKey();
-  if (!apiKey) throw new GeminiError("No Gemini API key is set.");
+  if (!apiKey) throw new GeminiError(`No Gemini API key (${KEY_NOT_SET}).`);
   if (typeof prompt !== "string" || !prompt.trim()) throw new GeminiError("Nothing to ask");
   if (prompt.length > MAX_PROMPT_CHARS) throw new GeminiError("The prompt is too long");
   const models = options.models?.length ? options.models : DEFAULT_MODELS;
@@ -213,8 +171,7 @@ async function askGemini(prompt, options = {}) {
 0 && (module.exports = {
   DEFAULT_MODELS,
   GeminiError,
-  KEY_ACCOUNT,
-  KEY_SERVICE,
+  KEY_NOT_SET,
   adoptGeminiKey,
   askGemini,
   clearGeminiKey,
@@ -222,6 +179,5 @@ async function askGemini(prompt, options = {}) {
   getGeminiKey,
   isGeminiKey,
   setGeminiKey,
-  storedGeminiKey,
-  useKeyBackend
+  storedGeminiKey
 });

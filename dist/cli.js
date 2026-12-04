@@ -1,70 +1,35 @@
 #!/usr/bin/env node
-var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
-  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
-}) : x)(function(x) {
-  if (typeof require !== "undefined") return require.apply(this, arguments);
-  throw Error('Dynamic require of "' + x + '" is not supported');
-});
-
-// src/cli.ts
-import { createInterface } from "readline";
 
 // src/gemini/keyStore.ts
-import { createRequire } from "module";
-var KEY_SERVICE = "shop-teacher";
-var KEY_ACCOUNT = "gemini-api-key";
-var backend;
-var nodeRequire = () => typeof __require === "function" ? __require : createRequire(import.meta.url);
-function credentialStore() {
-  try {
-    const { Entry } = nodeRequire()("@napi-rs/keyring");
-    const entry = () => new Entry(KEY_SERVICE, KEY_ACCOUNT);
-    return {
-      get: () => {
-        try {
-          return entry().getPassword() || null;
-        } catch {
-          return null;
-        }
-      },
-      set: (value) => entry().setPassword(value),
-      clear: () => {
-        try {
-          entry().deletePassword();
-        } catch {
-        }
-      }
-    };
-  } catch {
-    return null;
-  }
-}
-var store = () => backend === void 0 ? backend = credentialStore() : backend;
+var KEY_NOT_SET = "not set: set GEMINI_API_KEY";
 var isGeminiKey = (value) => typeof value === "string" && /^[\w-]{20,200}$/.test(value.trim());
 var fromEnv = () => {
   const value = process.env.GEMINI_API_KEY?.trim();
   return value && isGeminiKey(value) ? value : null;
 };
-var storedGeminiKey = () => {
-  const value = store()?.get()?.trim();
-  return value && isGeminiKey(value) ? value : null;
-};
 function getGeminiKey(options = {}) {
-  return (options.env !== false ? fromEnv() : null) ?? storedGeminiKey();
+  return options.env !== false ? fromEnv() : null;
 }
 function geminiKeyStatus() {
-  const source = fromEnv() ? "env" : storedGeminiKey() ? "store" : null;
-  return { hasKey: source !== null, source, storeAvailable: store() !== null };
+  const hasKey = fromEnv() !== null;
+  return {
+    hasKey,
+    source: hasKey ? "env" : null,
+    storeAvailable: false,
+    message: hasKey ? "set by GEMINI_API_KEY" : KEY_NOT_SET
+  };
 }
-function setGeminiKey(key) {
-  const value = String(key ?? "").trim();
-  if (!isGeminiKey(value)) throw new Error("That does not look like a Gemini API key");
-  const target = store();
-  if (!target) throw new Error("Secure storage is not available on this computer; set GEMINI_API_KEY instead");
-  target.set(value);
+function setGeminiKey(_key) {
+  return {
+    stored: false,
+    message: "Nothing was saved: shop-teacher reads the key from the GEMINI_API_KEY environment variable only. Set that variable instead."
+  };
 }
 function clearGeminiKey() {
-  store()?.clear();
+  return {
+    stored: false,
+    message: "Nothing was removed: there is no saved key. To stop using one, remove the GEMINI_API_KEY environment variable."
+  };
 }
 
 // src/gemini/client.ts
@@ -94,7 +59,7 @@ function retryAfterSeconds(error) {
 }
 async function askGemini(prompt, options = {}) {
   const apiKey = options.apiKey ?? getGeminiKey();
-  if (!apiKey) throw new GeminiError("No Gemini API key is set.");
+  if (!apiKey) throw new GeminiError(`No Gemini API key (${KEY_NOT_SET}).`);
   if (typeof prompt !== "string" || !prompt.trim()) throw new GeminiError("Nothing to ask");
   if (prompt.length > MAX_PROMPT_CHARS) throw new GeminiError("The prompt is too long");
   const models = options.models?.length ? options.models : DEFAULT_MODELS;
@@ -170,24 +135,15 @@ async function askGemini(prompt, options = {}) {
 // src/cli.ts
 var USAGE = `Usage: shop-teacher key <command>
 
-  status   Says whether a key is set and where it comes from
-  set      Saves a key for every app (asks for it; nothing is echoed)
-  clear    Forgets the saved key
+  status   Says whether GEMINI_API_KEY is set
+  set      Stores nothing: tells you how to set GEMINI_API_KEY
+  clear    Stores nothing: tells you how to stop using a key
   test     Sends a tiny request to Gemini with the key in use`;
-function askHidden(question) {
-  return new Promise((resolve) => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    const write = rl._writeToOutput?.bind(rl);
-    rl._writeToOutput = (text) => {
-      if (text.includes(question)) write?.(text);
-    };
-    rl.question(question, (answer) => {
-      rl.close();
-      process.stdout.write("\n");
-      resolve(answer.trim());
-    });
-  });
-}
+var SET_HELP = `Set the key in the environment, once, for your account (in a terminal):
+
+  setx GEMINI_API_KEY <your key>
+
+Then open a new terminal and restart the apps, so they see it.`;
 async function main(args) {
   const [group, command] = args;
   if (group !== "key" || !command) {
@@ -196,21 +152,16 @@ async function main(args) {
   }
   switch (command) {
     case "status": {
-      const s = geminiKeyStatus();
-      if (!s.hasKey) console.log("No Gemini key is set.");
-      else console.log(s.source === "env" ? "A key is set by GEMINI_API_KEY in the environment." : "A shared key is saved in the credential store.");
-      if (!s.storeAvailable) console.log("The credential store is not available here; only GEMINI_API_KEY works.");
+      const status = geminiKeyStatus();
+      console.log(`Gemini key: ${status.message}`);
       return 0;
     }
-    case "set": {
-      const key = process.stdin.isTTY ? await askHidden("Gemini API key: ") : (await readStdin()).trim();
-      setGeminiKey(key);
-      console.log("Saved. Every app using shop-teacher now uses this key.");
-      return 0;
-    }
+    case "set":
+      console.log(setGeminiKey().message);
+      console.log(SET_HELP);
+      return 1;
     case "clear":
-      clearGeminiKey();
-      console.log("The saved key was removed.");
+      console.log(clearGeminiKey().message);
       return 0;
     case "test": {
       const text = await askGemini('Reply with the JSON object {"ok": true} and nothing else.', { timeoutMs: 2e4 });
@@ -221,11 +172,6 @@ async function main(args) {
       console.log(USAGE);
       return 1;
   }
-}
-async function readStdin() {
-  let data = "";
-  for await (const chunk of process.stdin) data += chunk;
-  return data;
 }
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),

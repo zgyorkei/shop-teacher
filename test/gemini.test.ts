@@ -7,31 +7,18 @@ import {
   geminiKeyStatus,
   getGeminiKey,
   GeminiError,
+  KEY_NOT_SET,
   setGeminiKey,
-  useKeyBackend,
-  type KeyBackend,
+  storedGeminiKey,
 } from '../src/gemini/index.ts';
 
 const KEY = 'fake-test-key-0123456789abcdef';
 
-/** An in-memory key store instead of the OS credential store. */
-function memoryStore(initial: string | null = null): KeyBackend & { value: string | null } {
-  const store = {
-    value: initial,
-    get: () => store.value,
-    set: (v: string) => {
-      store.value = v;
-    },
-    clear: () => {
-      store.value = null;
-    },
-  };
-  return store;
-}
-
-function withoutEnv<T>(run: () => T): T {
+/** Runs with GEMINI_API_KEY stubbed to `value` (or unset for undefined), then puts back the real one. */
+function withEnv<T>(value: string | undefined, run: () => T): T {
   const saved = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
+  if (value === undefined) delete process.env.GEMINI_API_KEY;
+  else process.env.GEMINI_API_KEY = value;
   try {
     return run();
   } finally {
@@ -40,46 +27,57 @@ function withoutEnv<T>(run: () => T): T {
   }
 }
 
-test('one shared key: saved, read, adopted from an old app copy, cleared', () =>
-  withoutEnv(() => {
-    const store = memoryStore();
-    useKeyBackend(store);
-    assert.deepEqual(geminiKeyStatus(), { hasKey: false, source: null, storeAvailable: true });
-    assert.throws(() => setGeminiKey('not a key'), /does not look like/);
-
-    assert.equal(adoptGeminiKey(KEY), true, 'an app-only key moves in when none is shared');
+test('the key comes from GEMINI_API_KEY and nowhere else', () => {
+  withEnv(KEY, () => {
     assert.equal(getGeminiKey(), KEY);
-    assert.equal(adoptGeminiKey('fake-other-key-0123456789abcdef'), false, 'never replaces the shared key');
-    assert.equal(geminiKeyStatus().source, 'store');
-
-    clearGeminiKey();
-    assert.equal(getGeminiKey(), null);
-    setGeminiKey(`  ${KEY}\n`);
-    assert.equal(store.value, KEY, 'trimmed');
-  }));
-
-test('GEMINI_API_KEY wins over the shared key; placeholders are ignored', () => {
-  useKeyBackend(memoryStore(KEY));
-  const saved = process.env.GEMINI_API_KEY;
-  try {
-    process.env.GEMINI_API_KEY = 'fake-env-key-0123456789abcdefgh';
-    assert.equal(getGeminiKey(), 'fake-env-key-0123456789abcdefgh');
-    assert.equal(geminiKeyStatus().source, 'env');
-    assert.equal(getGeminiKey({ env: false }), KEY);
-    process.env.GEMINI_API_KEY = 'MY GEMINI API KEY';
-    assert.equal(getGeminiKey(), KEY);
-  } finally {
-    if (saved === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = saved;
-  }
+    assert.deepEqual(geminiKeyStatus(), { hasKey: true, source: 'env', storeAvailable: false, message: 'set by GEMINI_API_KEY' });
+  });
+  withEnv(`  ${KEY}\n`, () => assert.equal(getGeminiKey(), KEY, 'trimmed'));
 });
 
-test('without a credential store, saving fails plainly', () =>
-  withoutEnv(() => {
-    useKeyBackend(null);
-    assert.equal(geminiKeyStatus().storeAvailable, false);
-    assert.throws(() => setGeminiKey(KEY), /not available/);
+test('a missing key reads as "not set: set GEMINI_API_KEY"', () => {
+  withEnv(undefined, () => {
+    assert.equal(getGeminiKey(), null);
+    assert.deepEqual(geminiKeyStatus(), { hasKey: false, source: null, storeAvailable: false, message: 'not set: set GEMINI_API_KEY' });
+    assert.equal(KEY_NOT_SET, 'not set: set GEMINI_API_KEY');
+  });
+  withEnv('   ', () => assert.equal(getGeminiKey(), null, 'blank'));
+});
+
+test('placeholders from .env.example files are not keys', () => {
+  withEnv('MY GEMINI API KEY', () => {
+    assert.equal(getGeminiKey(), null);
+    assert.equal(geminiKeyStatus().hasKey, false);
+  });
+  withEnv('your-key-here', () => assert.equal(getGeminiKey(), null, 'too short'));
+});
+
+test('{ env: false } skips the environment, and there is nothing else to read', () =>
+  withEnv(KEY, () => assert.equal(getGeminiKey({ env: false }), null)));
+
+test('store calls are no-ops that say so, and never touch the key in use', () =>
+  withEnv(KEY, () => {
+    const set = setGeminiKey('fake-other-key-0123456789abcdef');
+    assert.equal(set.stored, false);
+    assert.match(set.message, /GEMINI_API_KEY/);
+    assert.ok(!set.message.includes('fake-other-key'), 'the message never carries a key');
+
+    const cleared = clearGeminiKey();
+    assert.equal(cleared.stored, false);
+    assert.match(cleared.message, /GEMINI_API_KEY/);
+
+    assert.equal(adoptGeminiKey('fake-other-key-0123456789abcdef'), false, 'an app key is not moved anywhere');
+    assert.equal(storedGeminiKey(), null);
+    assert.equal(getGeminiKey(), KEY, 'the environment key is as it was');
+  }));
+
+test('with no variable set, a store call leaves it unset', () =>
+  withEnv(undefined, () => {
+    setGeminiKey(KEY);
     assert.equal(adoptGeminiKey(KEY), false);
+    assert.equal(getGeminiKey(), null);
+    assert.equal(geminiKeyStatus().hasKey, false);
+    assert.equal(process.env.GEMINI_API_KEY, undefined, 'the process environment is not written either');
   }));
 
 // ---------------------------------------------------------------------------
@@ -146,9 +144,24 @@ test('unusable answers are retried on the same model, then the next', async () =
   assert.deepEqual(f.models, ['m1', 'm1', 'm2']);
 });
 
-test('no key, no request', async () => {
-  useKeyBackend(memoryStore());
-  await withoutEnv(async () => {
-    await assert.rejects(askGemini('hi', { models: ['m1'] }), /No Gemini API key/);
-  });
+test('no key, no request, and the error says how to set one', async () => {
+  const saved = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    await assert.rejects(askGemini('hi', { models: ['m1'] }), /No Gemini API key \(not set: set GEMINI_API_KEY\)/);
+  } finally {
+    if (saved !== undefined) process.env.GEMINI_API_KEY = saved;
+  }
+});
+
+test('with GEMINI_API_KEY set, the client uses it', async () => {
+  const f = fakeFetch([answer('{"ok":true}')]);
+  const saved = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = KEY;
+  try {
+    assert.equal(await askGemini('hi', { models: ['m1'], fetch: f.fn }), '{"ok":true}');
+  } finally {
+    if (saved === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = saved;
+  }
 });

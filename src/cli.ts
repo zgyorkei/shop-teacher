@@ -1,31 +1,21 @@
-// `shop-teacher key <status|set|clear|test>`: manages the Gemini key that every
-// app using this package shares.
+// `shop-teacher key <status|set|clear|test>`: the Gemini key that every app
+// using this package shares. The key comes from the GEMINI_API_KEY environment
+// variable only; set and clear store nothing and say so.
 
-import { createInterface } from 'node:readline';
 import { askGemini, clearGeminiKey, geminiKeyStatus, setGeminiKey } from './gemini/index.js';
 
 const USAGE = `Usage: shop-teacher key <command>
 
-  status   Says whether a key is set and where it comes from
-  set      Saves a key for every app (asks for it; nothing is echoed)
-  clear    Forgets the saved key
+  status   Says whether GEMINI_API_KEY is set
+  set      Stores nothing: tells you how to set GEMINI_API_KEY
+  clear    Stores nothing: tells you how to stop using a key
   test     Sends a tiny request to Gemini with the key in use`;
 
-/** Reads one line without echoing it, so the key does not land in the terminal's scrollback. */
-function askHidden(question: string): Promise<string> {
-  return new Promise((resolve) => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    const write = (rl as any)._writeToOutput?.bind(rl);
-    (rl as any)._writeToOutput = (text: string) => {
-      if (text.includes(question)) write?.(text);
-    };
-    rl.question(question, (answer) => {
-      rl.close();
-      process.stdout.write('\n');
-      resolve(answer.trim());
-    });
-  });
-}
+const SET_HELP = `Set the key in the environment, once, for your account (in a terminal):
+
+  setx GEMINI_API_KEY <your key>
+
+Then open a new terminal and restart the apps, so they see it.`;
 
 async function main(args: string[]): Promise<number> {
   const [group, command] = args;
@@ -35,21 +25,17 @@ async function main(args: string[]): Promise<number> {
   }
   switch (command) {
     case 'status': {
-      const s = geminiKeyStatus();
-      if (!s.hasKey) console.log('No Gemini key is set.');
-      else console.log(s.source === 'env' ? 'A key is set by GEMINI_API_KEY in the environment.' : 'A shared key is saved in the credential store.');
-      if (!s.storeAvailable) console.log('The credential store is not available here; only GEMINI_API_KEY works.');
+      const status = geminiKeyStatus();
+      console.log(`Gemini key: ${status.message}`);
       return 0;
     }
-    case 'set': {
-      const key = process.stdin.isTTY ? await askHidden('Gemini API key: ') : (await readStdin()).trim();
-      setGeminiKey(key);
-      console.log('Saved. Every app using shop-teacher now uses this key.');
-      return 0;
-    }
+    case 'set':
+      // The key is not read, from the terminal or from stdin: nothing here keeps it.
+      console.log(setGeminiKey().message);
+      console.log(SET_HELP);
+      return 1;
     case 'clear':
-      clearGeminiKey();
-      console.log('The saved key was removed.');
+      console.log(clearGeminiKey().message);
       return 0;
     case 'test': {
       const text = await askGemini('Reply with the JSON object {"ok": true} and nothing else.', { timeoutMs: 20_000 });
@@ -60,12 +46,6 @@ async function main(args: string[]): Promise<number> {
       console.log(USAGE);
       return 1;
   }
-}
-
-async function readStdin(): Promise<string> {
-  let data = '';
-  for await (const chunk of process.stdin) data += chunk;
-  return data;
 }
 
 main(process.argv.slice(2)).then(

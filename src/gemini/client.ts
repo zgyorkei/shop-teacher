@@ -5,7 +5,7 @@
 // 403) stops at once, since no other model would help.
 // ---------------------------------------------------------------------------
 
-import { getGeminiKey } from './keyStore.js';
+import { getGeminiKey, KEY_NOT_SET } from './keyStore.js';
 
 /** Cheapest and fastest first. */
 export const DEFAULT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
@@ -14,7 +14,7 @@ const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';
 const MAX_PROMPT_CHARS = 400_000;
 
 export interface AskOptions {
-  /** Defaults to getGeminiKey(): GEMINI_API_KEY, else the shared key. */
+  /** Defaults to getGeminiKey(): GEMINI_API_KEY from the environment. */
   apiKey?: string;
   models?: string[];
   /** Ask for a JSON answer (responseMimeType application/json). Default true. */
@@ -67,7 +67,7 @@ function retryAfterSeconds(error: any): number | undefined {
 /** Asks Gemini and resolves with the answer's text. */
 export async function askGemini(prompt: string, options: AskOptions = {}): Promise<string> {
   const apiKey = options.apiKey ?? getGeminiKey();
-  if (!apiKey) throw new GeminiError('No Gemini API key is set.');
+  if (!apiKey) throw new GeminiError(`No Gemini API key (${KEY_NOT_SET}).`);
   if (typeof prompt !== 'string' || !prompt.trim()) throw new GeminiError('Nothing to ask');
   if (prompt.length > MAX_PROMPT_CHARS) throw new GeminiError('The prompt is too long');
 

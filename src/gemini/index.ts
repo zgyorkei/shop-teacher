@@ -1,4 +1,4 @@
-// Node only: the shared Gemini key and the Gemini client.
+// Node only: the shared Gemini key (from GEMINI_API_KEY) and the Gemini client.
 export {
   getGeminiKey,
   storedGeminiKey,
@@ -7,10 +7,8 @@ export {
   adoptGeminiKey,
   geminiKeyStatus,
   isGeminiKey,
-  useKeyBackend,
-  KEY_SERVICE,
-  KEY_ACCOUNT,
+  KEY_NOT_SET,
   type GeminiKeyStatus,
-  type KeyBackend,
+  type KeyStoreResult,
 } from './keyStore.js';
 export { askGemini, GeminiError, DEFAULT_MODELS, type AskOptions } from './client.js';

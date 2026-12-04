@@ -1,8 +1,8 @@
 # shop-teacher
 
 Teach an app to read prices from any online shop, with Gemini writing the
-instructions once. It also keeps one Gemini API key that every app on the
-machine shares.
+instructions once. Every app on the machine shares one Gemini API key, the
+`GEMINI_API_KEY` environment variable.
 
 Used by BrickBudget (budget-tracker), Brick Tracker (lego-tracker) and BLOK.AI.
 
@@ -60,26 +60,55 @@ const result = await teachMeasurePage(shopHost(url)!, url, 'White sideboard', {
 
 ## The shared Gemini key
 
-The key is kept in the OS credential store (Windows Credential Manager,
-service `shop-teacher`), so a key entered in one app works in all of them.
-`GEMINI_API_KEY` in the environment wins, for servers and CI.
+The key comes from the `GEMINI_API_KEY` environment variable and from nowhere
+else. Set it once for your account and every app on the machine, which reads
+it from the environment, uses the same key. This package keeps no copy of the
+key: it does not use the Windows Credential Manager or any other key store, and
+it never writes, prints or logs the key.
+
+Set it once, in a terminal (put your own key where `<your key>` is):
 
 ```sh
-npx shop-teacher key set      # asks for the key; nothing is echoed
-npx shop-teacher key status
-npx shop-teacher key test     # a tiny request with the key in use
-npx shop-teacher key clear
+setx GEMINI_API_KEY <your key>
 ```
+
+Then open a new terminal and restart the apps, because a running program does
+not see a variable set after it started. A value that is not shaped like a
+Google API key (a placeholder such as `MY GEMINI API KEY`) counts as not set.
+
+```sh
+npx shop-teacher key status   # says "set by GEMINI_API_KEY" or "not set: set GEMINI_API_KEY"
+npx shop-teacher key test     # a tiny request with the key in use
+```
+
+`key set` and `key clear` store nothing: they say how to set or remove the
+variable.
 
 Apps never hand the key to a renderer or a web page: they ask the main
 process to call Gemini, and can only learn whether a key is set.
+
+### Moving from 1.x
+
+Version 1 kept the key in the Windows Credential Manager. Version 2 does not
+read it, so a key saved there is not found: set `GEMINI_API_KEY` as above. The
+functions keep their names, so apps still run, but:
+
+- `getGeminiKey` and `geminiKeyStatus` read the environment only. A missing key
+  reads as `not set: set GEMINI_API_KEY` (`geminiKeyStatus().message`, and the
+  error of `askGemini`). `geminiKeyStatus().storeAvailable` is always `false`.
+- `setGeminiKey` and `clearGeminiKey` store and remove nothing. They return
+  `{ stored: false, message }` instead of saving, so an app can show the message.
+  They no longer throw.
+- `adoptGeminiKey` moves nothing and returns `false`; `storedGeminiKey` returns `null`.
+- `useKeyBackend`, `KeyBackend`, `KEY_SERVICE` and `KEY_ACCOUNT` are gone, and so
+  is the `@napi-rs/keyring` dependency.
 
 ## Entry points
 
 | Import | Runs in | Holds |
 | --- | --- | --- |
 | `shop-teacher` | anywhere (browser-safe) | recipes, `parseDisplayPrice`, `pickCardImage`, `teachProductPage`, `teachSearchPage`, prompts |
-| `shop-teacher/gemini` | Node / Electron main | `askGemini`, `getGeminiKey`, `setGeminiKey`, `clearGeminiKey`, `geminiKeyStatus`, `adoptGeminiKey` |
+| `shop-teacher/gemini` | Node / Electron main | `askGemini`, `getGeminiKey`, `geminiKeyStatus`, and the no-op `setGeminiKey`, `clearGeminiKey`, `adoptGeminiKey`, `storedGeminiKey` |
 | `shop-teacher/browser` | Node, with the app's Playwright page | `capturePage`, `readProductRecipe`, `readSearchCards`, `readPagePrice`, `acceptConsent`, `isBlockedPage` |
 | `shop-teacher/measure` | Node, with the app's Playwright page (opt-in) | `teachMeasurePage`, `readMeasureRecipe`, `captureForSizes`, `parseMeasureRecipe`, `parseSizes` |
 
@@ -114,7 +143,7 @@ is rate limited it throws a `GeminiError` with `rateLimited` and `retryAfter`.
 Apps depend on a tagged release's tarball, straight from GitHub:
 
 ```json
-"shop-teacher": "https://github.com/zgyorkei/shop-teacher/archive/refs/tags/v1.0.0.tar.gz"
+"shop-teacher": "https://github.com/zgyorkei/shop-teacher/archive/refs/tags/v2.0.0.tar.gz"
 ```
 
 The tarball needs no git and no SSH key (npm's `github:` shorthand tries SSH first, which

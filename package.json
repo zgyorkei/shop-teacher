@@ -1,7 +1,7 @@
 {
   "name": "shop-teacher",
-  "version": "1.2.0",
-  "description": "Teach apps to read shop prices, and optionally product sizes, with Gemini-written recipes, with one Gemini API key shared by every app on the machine.",
+  "version": "2.0.0",
+  "description": "Teach apps to read shop prices, and optionally product sizes, with Gemini-written recipes, with one Gemini API key (GEMINI_API_KEY) shared by every app on the machine.",
   "author": "zgyorkei",
   "license": "MIT",
   "repository": {
@@ -68,9 +68,6 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm test && npm run build"
-  },
-  "optionalDependencies": {
-    "@napi-rs/keyring": "^2.1.2"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

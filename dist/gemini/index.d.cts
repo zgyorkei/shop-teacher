@@ -1,43 +1,48 @@
-declare const KEY_SERVICE = "shop-teacher";
-declare const KEY_ACCOUNT = "gemini-api-key";
-/** Where keys are kept; the OS credential store unless replaced (tests, unsupported systems). */
-interface KeyBackend {
-    get(): string | null;
-    set(value: string): void;
-    clear(): void;
-}
-/** Replaces the credential store, e.g. with an in-memory one in tests; null disables storing. */
-declare function useKeyBackend(replacement: KeyBackend | null): void;
+/** What a missing key reads as, in every message of this package. */
+declare const KEY_NOT_SET = "not set: set GEMINI_API_KEY";
 /** True for strings shaped like a Google API key (letters, digits, "-" and "_"). */
 declare const isGeminiKey: (value: unknown) => value is string;
-/** The key in the shared credential store, or null. */
-declare const storedGeminiKey: () => string | null;
-/** The key to use: GEMINI_API_KEY from the environment, else the shared one; null when neither is set. */
+/**
+ * The key to use: GEMINI_API_KEY from the environment; null when it is not set
+ * (or holds a placeholder). `{ env: false }` skips the environment, so it gives null.
+ */
 declare function getGeminiKey(options?: {
     env?: boolean;
 }): string | null;
+/**
+ * Always null: no key is kept anywhere but the environment.
+ * @deprecated Use getGeminiKey().
+ */
+declare const storedGeminiKey: () => string | null;
 interface GeminiKeyStatus {
     hasKey: boolean;
-    /** Where the key in use comes from. */
-    source: 'env' | 'store' | null;
-    /** The shared credential store works on this machine, so setGeminiKey can be used. */
-    storeAvailable: boolean;
+    /** Where the key in use comes from: the environment, or null when there is none. */
+    source: 'env' | null;
+    /** Always false: there is no store to save a key into, only GEMINI_API_KEY. */
+    storeAvailable: false;
+    /** One line for the user, never containing the key: "set by GEMINI_API_KEY" or "not set: set GEMINI_API_KEY". */
+    message: string;
 }
 declare function geminiKeyStatus(): GeminiKeyStatus;
-/** Saves the key for every app; throws when it does not look like a key or nothing can store it. */
-declare function setGeminiKey(key: string): void;
-/** Forgets the shared key (in every app). */
-declare function clearGeminiKey(): void;
+/** What a call to a store function reports: nothing was stored, and why. */
+interface KeyStoreResult {
+    stored: false;
+    message: string;
+}
 /**
- * Moves an app's old, app-only key into the shared store when the shared store
- * has none yet. Returns true when it was stored, so the app can delete its copy.
+ * Does nothing: this package keeps no key, and the key passed in is neither
+ * kept nor looked at. The result says so; an app should show its message.
  */
-declare function adoptGeminiKey(key: string | null | undefined): boolean;
+declare function setGeminiKey(_key?: string): KeyStoreResult;
+/** Does nothing: there is no saved key to forget. Remove the GEMINI_API_KEY environment variable to stop using a key. */
+declare function clearGeminiKey(): KeyStoreResult;
+/** Does nothing and returns false: an app's old key is not moved anywhere. Set GEMINI_API_KEY instead. */
+declare const adoptGeminiKey: (_key?: string | null) => false;
 
 /** Cheapest and fastest first. */
 declare const DEFAULT_MODELS: string[];
 interface AskOptions {
-    /** Defaults to getGeminiKey(): GEMINI_API_KEY, else the shared key. */
+    /** Defaults to getGeminiKey(): GEMINI_API_KEY from the environment. */
     apiKey?: string;
     models?: string[];
     /** Ask for a JSON answer (responseMimeType application/json). Default true. */
@@ -75,5 +80,5 @@ declare class GeminiError extends Error {
 /** Asks Gemini and resolves with the answer's text. */
 declare function askGemini(prompt: string, options?: AskOptions): Promise<string>;
 
-export { DEFAULT_MODELS, GeminiError, KEY_ACCOUNT, KEY_SERVICE, adoptGeminiKey, askGemini, clearGeminiKey, geminiKeyStatus, getGeminiKey, isGeminiKey, setGeminiKey, storedGeminiKey, useKeyBackend };
-export type { AskOptions, GeminiKeyStatus, KeyBackend };
+export { DEFAULT_MODELS, GeminiError, KEY_NOT_SET, adoptGeminiKey, askGemini, clearGeminiKey, geminiKeyStatus, getGeminiKey, isGeminiKey, setGeminiKey, storedGeminiKey };
+export type { AskOptions, GeminiKeyStatus, KeyStoreResult };
